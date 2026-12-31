@@ -977,6 +977,42 @@ def _entry_quantity(
     return min(quantity, limits.max_whole_shares)
 
 
+def _open_order_terms(
+    side: OrderSide,
+    reference: float,
+    volume: float,
+    cash: float,
+    held_shares: int,
+    config: BacktestConfig,
+    limits: BacktestLimits,
+) -> tuple[float, int, float, float, ExecutionStatus | None]:
+    """Price and size an opening order before applying any cash movements."""
+    simulated = _bounded_calculation(
+        _execution_price(reference, side, config.slippage),
+        "simulated_execution_price",
+        limits,
+    )
+    requested = (
+        _entry_quantity(cash, simulated, config, limits)
+        if side is OrderSide.BUY
+        else held_shares
+    )
+    gross = _bounded_calculation(
+        requested * simulated, "gross_notional", limits
+    )
+    fee = _bounded_calculation(
+        _fee(gross, config.fees) if requested > 0 else 0.0,
+        "transaction_fee",
+        limits,
+    )
+    rejection = None
+    if volume == 0.0:
+        rejection = ExecutionStatus.REJECTED_ZERO_VOLUME
+    elif side is OrderSide.BUY and (requested <= 0 or gross + fee > cash):
+        rejection = ExecutionStatus.REJECTED_INSUFFICIENT_CAPITAL
+    return simulated, requested, gross, fee, rejection
+
+
 def _append_execution(
     records: list[ExecutionRecord],
     record: ExecutionRecord,
@@ -1203,35 +1239,22 @@ def run_backtest(
         if pending is not None:
             side = pending.side
             reference = observed_open
-            simulated = _bounded_calculation(
-                _execution_price(reference, side, normalized_config.slippage),
-                "simulated_execution_price",
-                checked_limits,
-            )
-            requested = (
-                _entry_quantity(cash, simulated, normalized_config, checked_limits)
-                if side is OrderSide.BUY
-                else (0 if position is None else position.quantity)
-            )
-            gross = _bounded_calculation(
-                requested * simulated, "gross_notional", checked_limits
-            )
-            fee = _bounded_calculation(
-                _fee(gross, normalized_config.fees) if requested > 0 else 0.0,
-                "transaction_fee",
-                checked_limits,
+            simulated, requested, gross, fee, rejection = _open_order_terms(
+                side, reference, observed_volume, cash,
+                0 if position is None else position.quantity,
+                normalized_config, checked_limits,
             )
             cash_before = cash
             status: ExecutionStatus
             filled = 0
             trade_id = None if side is OrderSide.BUY else (None if position is None else position.trade_id)
-            if observed_volume == 0.0:
-                status = ExecutionStatus.REJECTED_ZERO_VOLUME
+            if rejection is ExecutionStatus.REJECTED_ZERO_VOLUME:
+                status = rejection
                 rejected_zero += 1
                 simulated_record: float | None = None
                 fee_record = slippage_record = gross_record = 0.0
-            elif side is OrderSide.BUY and (requested <= 0 or gross + fee > cash):
-                status = ExecutionStatus.REJECTED_INSUFFICIENT_CAPITAL
+            elif rejection is ExecutionStatus.REJECTED_INSUFFICIENT_CAPITAL:
+                status = rejection
                 rejected_capital += 1
                 simulated_record = None
                 fee_record = slippage_record = gross_record = 0.0

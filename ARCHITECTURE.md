@@ -12,6 +12,20 @@ This is a living technical design document. It uses the following labels:
 When a decision is approved, update its label and record the reasoning and
 consequences. Do not present proposed components as implemented.
 
+## Personal-first research direction
+
+The goal is to help one researcher evaluate hypotheses against personal
+objectives, risk tolerance, and horizon. The proposed autonomous workflow
+would combine market data, literature, news, economic factors, and prior
+experiment records to propose revisions. Record publication and availability
+times, source versions, and failed trials. Keep final holdout observations
+out of the feedback used to generate revisions.
+
+Report measured performance separately from statistical evidence, economic
+plausibility (mechanism, liquidity, and execution feasibility), and suitability
+for the individual's constraints. A favorable return alone establishes none
+of the other three.
+
 ## Architectural goals
 
 StratForge should eventually provide:
@@ -811,13 +825,70 @@ gaps, whole-share quantity, monetary magnitude, canonical JSON, and streamed
 fingerprint bytes. Existing strategy and feature limits remain authoritative.
 The engine verifies its portfolio identity at every evaluation close.
 
-No performance statistics or benchmark are calculated yet. The equity curve
-can later support returns, drawdown, volatility, exposure, and benchmark
-alignment; trade and execution ledgers can support turnover, holding-period,
-cost, and efficiency summaries; and fingerprints allow robustness comparisons
-to distinguish data, strategy, configuration, and engine-semantic changes.
-These later analyses must still distinguish statistical support, economic
-value, theoretical plausibility, and user-specific qualification.
+### Current performance evaluation and benchmarks
+
+`stratforge_research.performance.evaluate_performance(result, data)` produces
+an in-memory report. Version 1 fixes rates and timing. New rate models or
+execution conventions require a new formula version and explicit inputs.
+The report carries the original experiment fingerprint alongside these
+assumptions. Supply the same engine limits if using custom limits.
+
+Close-based exposure gives equal weight to each observed session. It cannot
+distinguish one share from full investment, measure hours at risk, or capture
+a round trip completed before the close. Zero cash yield ignores interest on
+idle balances. A zero risk-free rate treats the entire return as excess return
+and can materially affect risk-adjusted comparisons when rates are positive.
+The downside target is separately fixed at zero. Annualizing very short
+samples can magnify small changes dramatically.
+
+The benchmark makes one day-order attempt. The shared opening-order helper
+applies adverse slippage, fixed and proportional fees, whole-share limits,
+zero-volume rejection and capital checks. Positive volume permits a full
+fill regardless of size. A rejected order incurs no costs and leaves cash
+unchanged without retry. A single session produces an expired order.
+Check entry_status before interpreting comparisons. The gap count comes
+from engine diagnostics. No extra prices are inferred at window boundaries.
+
+Evaluate a single long-only backtest with positive initial capital C and no
+external flows. Require the matching market data and verify the consumed
+fingerprint and evaluation timestamps. Preserve the engine's price adjustment,
+currency, evaluation window and execution assumptions. Record formula version,
+annualization factor and benchmark rules with the experiment fingerprint.
+
+Use closing equity E, with E[0] = C before the first bar. Include the first
+close and mark open positions without an assumed sale. Use decimal returns.
+
+- Session return r[t] = E[t] / E[t-1] - 1. Total return = E[last] / C - 1.
+  Annualized compound return = (E[last] / C) ** (252 / n) - 1 for n sessions.
+- Annual volatility = sample standard deviation of r times sqrt(252).
+  Sharpe = sqrt(252) times mean(r) divided by sample standard deviation.
+  Assume zero cash yield and zero risk-free rate.
+- Sortino = sqrt(252) times mean(r) divided by
+  sqrt(mean(min(r, 0) ** 2)), including all sessions with zero target.
+- Maximum drawdown = max(1 - E[t] / max(E[0:t+1])), a positive loss magnitude.
+- Win rate = profitable closed trades / all closed trades, including flat
+  trades in the denominator. Profit factor = sum of positive realized net
+  profits / absolute sum of negative realized net profits.
+- Exposure = fraction of observed closes with shares held. Intraday-only
+  holdings contribute zero. Sum filled fees and adverse slippage separately
+  and together. Both are embedded in net equity.
+- Cash holds C throughout. Buy and hold invests the maximum affordable whole
+  shares at the second observed open using identical fees and slippage,
+  retaining residual cash. This matches first possible signal execution and
+  omits the first overnight move. Mark through the last close. Report a
+  missing opportunity or rejected purchase explicitly. Compare total returns
+  by subtraction in percentage points.
+
+Reject empty, duplicated, unordered, nonfinite or mismatched records. On
+missing expected evaluation sessions keep observed endpoint returns,
+observed drawdown and exposure with gap warnings. Suppress annualized and
+ratio-based time-series statistics and flag incomplete benchmark timing.
+Never fill missing prices. Suppress annualization and risk ratios for
+nonpositive equity. A nonpositive prior equity makes that return undefined.
+Return explicit reasons for unavailable results, including fewer than two
+returns for sample volatility or risk ratios, zero divisors, no completed
+trades and no losing trades for profit factor. Preserve genuine zeros.
+
 
 ## Current architecture
 
@@ -875,8 +946,8 @@ exploratory statistical summaries, plus a reduced chronological mean-effect
 validation framework. It now contains bounded dynamic strategy specifications
 and causal market-condition signal evaluation, plus the authoritative initial
 event-driven backtester with execution and trade ledgers, portfolio accounting,
-and mark-to-market equity curves. It does not yet contain performance metrics,
-benchmark comparison, optimization, persistent experiments, or live trading.
+and mark-to-market equity curves. It includes daily performance and benchmark comparisons.
+Future work includes optimization, persistent experiments, or live trading.
 
 ### Current system boundaries
 
@@ -1079,7 +1150,7 @@ components begin development.
 - Durable experiment representation beyond the implemented in-memory
   strategy, data, configuration, and experiment fingerprints.
 - Entry/exit analysis and refinement methodology.
-- Performance metrics, benchmark comparison, and user qualification rules.
+- User qualification rules and alternative benchmark policies.
 - More realistic liquidity, partial-fill, spread, market-impact, fractional
   share, dividend, tax, and corporate-action behavior.
 - Statistical discovery methods and multiple-testing controls.
@@ -1126,6 +1197,6 @@ Market-data, feature, validation, strategy, and authoritative initial
 event-driven backtesting are now implemented. The backtester includes explicit
 whole-share sizing, fixed and proportional fees, adverse slippage, conservative
 daily protective exits, accounting, ledgers, data-gap reporting, and
-experiment fingerprints. Performance metrics, benchmarks, strategy
-optimization, richer fill and corporate-action models, persistence, APIs, and
+experiment fingerprints. Daily performance and benchmark comparison are available.
+Strategy optimization, richer fill and corporate-action models, persistence, APIs, and
 AI orchestration remain future work.

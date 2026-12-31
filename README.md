@@ -1,9 +1,13 @@
 # StratForge
 
-StratForge is an experimental agentic quantitative research platform for
-developing, backtesting, evaluating, and refining systematic trading strategies.
-Its goal is to help users investigate financial assets through reproducible
-experiments rather than produce unsupported stock recommendations.
+StratForge is a personal-first quantitative research project. Its goal is to
+help an individual investigate trading ideas against their own objectives,
+risk tolerance, and investment horizon.
+
+The proposed autonomous research workflow would generate, test, and refine
+hypotheses using market data, financial literature, news, economic indicators,
+and records of previous experiments. Each revision would retain its sources,
+assumptions, and results, including unsuccessful trials.
 
 The platform is intended to combine deterministic quantitative tools with an
 LLM-assisted research workflow. Quantitative tools are responsible for
@@ -22,9 +26,25 @@ StratForge is in early development. The repository currently contains:
 - A minimal React and TypeScript frontend shell configured with Vite.
 
 The current frontend is not connected to a backend or the portfolio analyzer.
-Historical backtesting, financial-data retrieval, agentic research, and
-persistent experiment history are proposed capabilities, not implemented
-features.
+
+The Python research package supports daily historical retrieval, strategy
+backtesting, statistical validation, and deterministic performance comparisons.
+Agentic research and persistent experiment history remain proposed.
+
+From the backend directory, use the existing Python environment to run
+`python -m pytest tests/test_performance.py`. After running a backtest:
+
+```python
+from stratforge_research import evaluate_performance
+
+report = evaluate_performance(result, data)
+print(report.entry_status, report.missing_sessions)
+print(report.strategy.total_return, report.excess_percentage_points)
+print(report.strategy.unavailable)
+```
+
+Check the benchmark status before interpreting excess returns. A rejected
+purchase leaves the benchmark in cash. See the [measurement conventions](ARCHITECTURE.md#current-performance-evaluation-and-benchmarks).
 
 ## Intended capabilities
 
