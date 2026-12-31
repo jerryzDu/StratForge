@@ -261,7 +261,10 @@ class ResearchMemory:
                 (key, hypothesis, strategy, stage, first, last, digest(raw), experiment, body))
         return key
 
-    def start(self, plan: str, *, provenance: dict, human_approval: str | None = None) -> str:
+    def start(
+        self, plan: str, *, provenance: dict, human_approval: str | None = None,
+        unique_discovery: bool = False,
+    ) -> str:
         """Reserve before releasing inputs. A holdout reservation consumes the period."""
         attempt = uuid4().hex
         if not isinstance(provenance, dict):
@@ -270,6 +273,16 @@ class ResearchMemory:
         with self._transaction() as db:
             row = _plan(db, plan)
             first, last = row["first_day"], row["last_day"]
+            if unique_discovery:
+                calculation = unpack(row["body"])["analysis"].get("discovery_key")
+                if row["stage"] != PartitionName.DISCOVERY or not calculation:
+                    raise ValueError("Expected a keyed discovery plan")
+                if db.execute("""
+                    SELECT 1 FROM plans p JOIN attempts a ON p.id=a.plan
+                    WHERE p.stage='discovery'
+                    AND json_extract(p.body,'$.payload.analysis.discovery_key')=?
+                """, (calculation,)).fetchone():
+                    raise FileExistsError("Existing discovery attempt")
             action = "access"
             if row["stage"] == PartitionName.HOLDOUT:
                 active = _active(db)
@@ -391,6 +404,7 @@ class ResearchMemory:
                     for row in db.execute("SELECT * FROM events ORDER BY rowid")]
 
     def history(self, *, stage=None, hypothesis=None, strategy=None, state=None, symbol=None,
+                discovery_key: str | None = None,
                 limit: int = 100) -> list[dict]:
         """Authorized refinement view. Filter before pagination and artifact retrieval."""
         if type(limit) is not int or not 1 <= limit <= 1000:
@@ -408,9 +422,11 @@ class ResearchMemory:
                   AND (? IS NULL OR p.strategy=?)
                   AND (? IS NULL OR coalesce(o.state,'running')=?)
                   AND (? IS NULL OR json_extract(p.body,'$.payload.symbol')=?)
+                  AND (? IS NULL OR (p.stage='discovery'
+                       AND json_extract(p.body,'$.payload.analysis.discovery_key')=?))
                 ORDER BY a.rowid DESC LIMIT ?
             """, (stage, stage, hypothesis, hypothesis, strategy, strategy, state, state,
-                  symbol, symbol, limit))
+                  symbol, symbol, discovery_key, discovery_key, limit))
             history = []
             for record in records:
                 item = dict(record)
