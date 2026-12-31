@@ -1,5 +1,6 @@
 """Deterministic quantitative research tools for StratForge."""
 
+from .performance import Performance, PerformanceReport, evaluate_performance
 from .backtesting import (
     BACKTEST_CONFIG_SCHEMA_VERSION,
     BACKTEST_ENGINE_SEMANTICS_VERSION,
@@ -202,6 +203,9 @@ from .validation import (
 )
 
 __all__ = [
+    "Performance",
+    "PerformanceReport",
+    "evaluate_performance",
     "BACKTEST_CONFIG_SCHEMA_VERSION",
     "BACKTEST_ENGINE_SEMANTICS_VERSION",
     "DEFAULT_BACKTEST_LIMITS",
