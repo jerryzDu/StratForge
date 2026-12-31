@@ -627,3 +627,30 @@ def test_holdout_warning_documents_external_isolation_requirement() -> None:
         EvidenceWarning.HOLDOUT_ISOLATION_REQUIRES_EXTERNAL_ENFORCEMENT
         in result.warnings
     )
+
+
+def test_holdout_perturbation_preserves_validation_membership_and_inference() -> None:
+    spec = hypothesis(minimum_observations=4)
+
+    def evaluate(tail):
+        feature = series([1.0] * 7 + tail, name="feature")
+        prices = series([1., 1., 1., 2., 6., 24., 120.] + tail, name="close")
+        samples = prepare_validation_samples(
+            spec, feature, forward_simple_returns(prices), plan(feature.index),
+            evaluated_feature_fingerprint=spec.feature_fingerprint,
+        )
+        return samples.validation, validate_mean_hypothesis(spec, samples.validation)
+
+    # Starts 2..5 give ratios 2, 3, 4, 5 minus one. Start 6 ends
+    # at the first holdout price (index 7), so it must be purged.
+    baseline, result = evaluate([120., 120., 120.])
+    changed, other = evaluate([12000., 1., 300.])
+    expected = series([1., 2., 3., 4., np.nan], name=baseline.values.name)
+    expected.index = series([1.] * 10, name="feature").index[2:7]
+    for sample in (baseline, changed):
+        pd.testing.assert_series_equal(sample.values, expected, check_freq=False)
+        assert sample.counts.purged_boundary_crossings == 1
+    pd.testing.assert_series_equal(baseline.selected, changed.selected)
+    assert result.effect.sample_mean == 2.5
+    assert result.standard_error == pytest.approx(np.sqrt(5 / 12))
+    assert result == other
