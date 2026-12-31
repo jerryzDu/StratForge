@@ -93,7 +93,7 @@ def _available(db, first, last):
         raise ValueError("Reversed period")
     if db.execute(
         """SELECT 1 FROM plans WHERE first_day <= ? AND last_day >= ?
-           UNION ALL SELECT 1 FROM events WHERE action='protect'
+           UNION ALL SELECT 1 FROM events WHERE action IN ('protect','discovery_snapshot','discovery_fetch')
            AND first_day <= ? AND last_day >= ?""", (last, first, last, first)
     ).fetchone():
         raise ValueError("Period overlaps recorded history")
@@ -208,6 +208,79 @@ class ResearchMemory:
                            (*active, details))
             db.execute("INSERT INTO events(action,first_day,last_day,details) VALUES('protect',?,?,?)",
                        (first, last, details))
+
+    def check_discovery(self, data: DailyMarketData) -> None:
+        """Preflight only. Publication rechecks eligibility in a write transaction."""
+        dates = data.frame.index.tz_convert(data.metadata.exchange_timezone)
+        with self._transaction(write=False) as db:
+            active = _active(db)
+            if (active and dates[0].date().isoformat() <= active[1]
+                    and dates[-1].date().isoformat() >= active[0]):
+                raise PermissionError("Protected discovery window")
+
+    def reserve_fetch(self, symbol: str, first: date, last: date) -> None:
+        if type(first) is not date or type(last) is not date or first > last:
+            raise ValueError("Invalid retrieval period")
+        self._register_discovery("discovery_fetch", first.isoformat(), last.isoformat(),
+                                 {"symbol": _text(symbol)})
+
+    def _register_discovery(self, action, first, last, details):
+        """Journal actual or reserved discovery exposure under the protection lock."""
+        with self._transaction() as db:
+            active = _active(db)
+            if active and first <= active[1] and last >= active[0]:
+                raise PermissionError("Protected discovery window")
+            db.execute("INSERT INTO events(action,first_day,last_day,details) VALUES(?,?,?,?)",
+                       (action, first, last, document(details)))
+
+    def freeze_discovery(self, data: DailyMarketData) -> str:
+        """Publish a snapshot authorized only for unprotected research."""
+        raw = snapshot(data)
+        frozen = restore(raw)
+        dates = frozen.frame.index.tz_convert(frozen.metadata.exchange_timezone)
+        key = digest(raw)
+        self._register_discovery("discovery_snapshot", dates[0].date().isoformat(),
+                                 dates[-1].date().isoformat(), {"snapshot": key})
+        return publish(self.artifacts, raw)
+
+    def discovery_data(self, key: str) -> DailyMarketData:
+        # Check the public registration BEFORE reading a content-addressed artifact.
+        with self._transaction(write=False) as db:
+            if not db.execute("""SELECT 1 FROM events WHERE action='discovery_snapshot'
+                               AND json_extract(details,'$.payload.snapshot')=?""", (key,)).fetchone():
+                raise PermissionError("Unknown discovery snapshot")
+        return restore(read_verified(self.artifacts, key))
+
+    def record_comparison(self, snapshot_id: str, spec: dict, measured: dict) -> str:
+        """Trusted quantitative writer. No strategy or trade is required for a comparison."""
+        body = document({"snapshot": snapshot_id, "spec": spec, "measured": measured})
+        key = _key(body)
+        with self._transaction() as db:
+            exposure = db.execute("""SELECT first_day,last_day FROM events
+                WHERE action='discovery_snapshot' AND json_extract(details,'$.payload.snapshot')=?
+                LIMIT 1""", (snapshot_id,)).fetchone()
+            if not exposure:
+                raise PermissionError("Unknown discovery snapshot")
+            db.execute("""INSERT INTO events(action,first_day,last_day,details)
+                       VALUES('discovery_comparison',?,?,?)""",
+                       (*exposure, document({"comparison": key, "snapshot": snapshot_id,
+                                             "report": unpack(body)})))
+        return key
+
+    def comparisons(self, snapshot_id: str, *, limit: int = 10) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Expected limit in 1..100")
+        with self._transaction(write=False) as db:
+            records = db.execute("""SELECT details FROM events WHERE action='discovery_comparison'
+                AND json_extract(details,'$.payload.snapshot')=? ORDER BY rowid DESC LIMIT ?""",
+                (snapshot_id, limit))
+            output = []
+            for item in records:
+                entry = unpack(item[0])
+                if _key(document(entry["report"])) != entry["comparison"]:
+                    raise ValueError("Corrupt comparison")
+                output.append(entry)
+            return output
 
     def plan(
         self, hypothesis: str, strategy: str, config: BacktestConfig, data: DailyMarketData,
