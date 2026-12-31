@@ -716,3 +716,56 @@ def test_backtest_does_not_mutate_caller_market_data() -> None:
     run_backtest(strategy(entry_threshold=9.0), data, config_for(data))
 
     assert_frame_equal(data.frame, original)
+
+
+def test_in_window_future_close_cannot_trigger_an_earlier_buy() -> None:
+    # Monday's 100 fails >110 regardless of Tuesday's close. Only the
+    # perturbed Tuesday can trigger a Wednesday fill at the unchanged 106.
+    for tuesday, expected_days in [(105.0, []), (150.0, [1])]:
+        data = market_data(
+            ["2024-01-08", "2024-01-09", "2024-01-10"],
+            opens=[99.0, 101.0, 106.0],
+            highs=[101.0, 151.0, 121.0],
+            lows=[98.0, 100.0, 105.0],
+            closes=[100.0, tuesday, 120.0],
+        )
+        result = run_backtest(strategy(entry_threshold=110), data, config_for(data))
+        fills = [e for e in result.executions if e.status is ExecutionStatus.FILLED]
+        assert [e.decision_bar_end for e in fills] == [
+            data.frame.index[i] for i in expected_days
+        ]
+        assert result.equity_curve["shares"].tolist() == [0, 0, len(expected_days)]
+        if fills:
+            assert fills[0].reference_price == 106.0
+
+
+def test_two_trade_cash_ledger_after_loss() -> None:
+    data = market_data(
+        ["2024-01-08", "2024-01-09", "2024-01-10", "2024-01-11", "2024-01-12"],
+        opens=[95., 100., 80., 100., 120.],
+        closes=[95.0, 110.0, 95.0, 110.0, 85.0],
+    )
+    config = config_for(
+        data, sizing=EquityFraction(1.0),
+        fees=TransactionFeeModel(fixed_per_order=1.0),
+        slippage=SlippageModel(100.0),
+    )
+    result = run_backtest(strategy(entry_threshold=90, exit_threshold=105), data, config)
+    # Pay 101 per share and $1 per order. 1000 buys 9, leaving 90.
+    # Sell 9 at 79.20 less $1 -> 801.80, enough for only 7 at 101.
+    # 801.80 - 708 = 93.80. Sell 7 at 118.80 less $1 -> 924.40.
+    assert [e.simulated_execution_price for e in result.executions] == pytest.approx(
+        [101, 79.2, 101, 118.8]
+    )
+    assert [e.fee for e in result.executions] == [1] * 4
+    assert [t.realized_pnl for t in result.trades] == pytest.approx([-198.2, 122.6])
+    # Open profit = shares times closing price minus purchase outlay.
+    ledger = {
+        "cash": [1000, 90, 801.8, 93.8, 924.4],
+        "shares": [0, 9, 0, 7, 0],
+        "realized_pnl": [0, 0, -198.2, -198.2, -75.6],
+        "unrealized_pnl": [0, 80, 0, 62, 0],
+        "equity": [1000, 1080, 801.8, 863.8, 924.4],
+    }
+    for field, expected in ledger.items():
+        assert result.equity_curve[field].tolist() == pytest.approx(expected)
