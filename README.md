@@ -46,6 +46,12 @@ print(report.strategy.unavailable)
 Check the benchmark status before interpreting excess returns. A rejected
 purchase leaves the benchmark in cash. See the [measurement conventions](ARCHITECTURE.md#current-performance-evaluation-and-benchmarks).
 
+For retrospective trade diagnostics, use `analyze_trades(result, data, horizons=(1, 5))`
+from `stratforge_research`. Inspect `report.rows` for individual paths and
+`report.groups` for eligible counts and summaries. Exit-day closes occur after
+the sale. Keep these observations out of trading signals and protect the
+holdout separately. See [trade diagnostics](ARCHITECTURE.md#current-retrospective-trade-diagnostics).
+
 ## Intended capabilities
 
 StratForge is intended to support a bounded quantitative research process that

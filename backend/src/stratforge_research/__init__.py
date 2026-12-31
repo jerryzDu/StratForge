@@ -202,7 +202,10 @@ from .validation import (
     validate_mean_hypothesis_spec,
 )
 
+from .trade_analysis import Observation, Summary, TradeAnalysis, TradeDiagnostic, TradeGroup, analyze_trades
+
 __all__ = [
+    "Observation", "Summary", "TradeAnalysis", "TradeDiagnostic", "TradeGroup", "analyze_trades",
     "Performance",
     "PerformanceReport",
     "evaluate_performance",

@@ -812,9 +812,7 @@ records preserve decision and bar-end timestamps, observed OHLCV, reference and
 simulated prices, quantities, fees, slippage, cash changes, statuses, reasons,
 and condition observations. Trade records preserve entry and exit decisions,
 holding bars, cost attribution, realized or terminal unrealized P&L, MFE/MAE,
-censoring, and price timestamps. Together with the exact data fingerprint and
-metadata, these fields support future post-exit-return, profit-capture,
-profit-giveback, entry/exit efficiency, and holding-period analysis.
+censoring, and price timestamps. The retrospective analysis below uses these records directly.
 
 An open terminal position is retained as an open trade and explicit terminal
 snapshot, marked to the final observed close. The engine does not fabricate a
@@ -824,6 +822,66 @@ Configurable limits bound consumed and evaluation rows, executions, trades,
 gaps, whole-share quantity, monetary magnitude, canonical JSON, and streamed
 fingerprint bytes. Existing strategy and feature limits remain authoritative.
 The engine verifies its portfolio identity at every evaluation close.
+
+### Current retrospective trade diagnostics
+
+`analyze_trades(result, data, horizons=(1, 5, 10, 20))` produces a versioned
+in-memory report for the daily long-only engine. It runs performance checks
+on the matching configuration, consumed data, sessions and portfolio ledger.
+It trusts engine-produced trade records subject to chronology and range checks.
+The experiment fingerprint identifies inputs, not a tamper-proof ledger.
+
+**Research use only.** Never feed these retrospective results into features,
+signals, or order execution. A rebound after a sale does not establish that a
+longer hold was feasible or that the decision was wrong. Test proposed changes
+in new simulations with costs, risk rules and competing capital demands.
+Limiting follow-up to the evaluation window does not guarantee holdout isolation.
+If that window includes holdout data, even an aggregate can reveal it. The
+caller must restrict research runs and access before exposing reports to an
+agent and keep final evaluation out of the refinement loop.
+
+For entry and exit references B and S, simulated entry E, recorded maximum H
+and minimum L, use these decimal quantities:
+
+- Preserve signed MFE = H/E - 1 and MAE = L/E - 1 from the trade record.
+  Entry efficiency = (H-B)/(H-L), exit efficiency = (S-L)/(H-L).
+  Both are unavailable for a flat range. Giveback = (H-S)/E.
+  Reference prices isolate range timing from modeled execution costs.
+- Entry move = B / signal close - 1. Scheduled exit move = S / decision close - 1.
+  A same-session protective trigger has no decision close. An observed gap
+  open exit includes the open. An intraday trigger preserves the engine's
+  censored open/trigger evidence. Full exit-day extremes could occur later.
+  Daily bars cannot resolve the order of same-bar highs and lows.
+- Holding bars follow engine exposure rules. A same-day intraday stop counts
+  one holding bar and zero elapsed sessions. Session distances use exchange
+  labels, including expected missing sessions. High and low offsets refer to
+  recorded bars, not exact times. Open positions end at the last observed mark.
+- At session offset h from entry or exit, divide the target close by B or S
+  respectively and subtract one. Offset zero is always included. **Every
+  observed exit-session close is post-position**, including a same-day stop.
+  Entry observations reaching the exit session are flagged too. These are
+  underlying price paths, without a simulated additional trade or exit fee.
+  No retry or substitution for missing targets. Missing sessions, evaluation
+  cutoffs and calendar exhaustion have distinct reasons. An observed endpoint
+  across a gap retains its return and an intervening-gap flag.
+- Groups include all closed trades, positive, negative and zero realized net
+  P&L, each observed primary exit reason within those outcomes, and open
+  positions separately. Secondary reasons stay on the trade. Equal-weight
+  summaries give eligible counts, mutually exclusive exclusion counts,
+  mean, linear quartiles and fraction strictly positive. Censoring takes
+  precedence over path gaps in extrema/range exclusions. The raw rows retain
+  both flags. Open trades have no exit sample. Entry summaries mix held and
+  post-position observations with explicit post-position counts.
+- Common exit summaries require every requested target for that trade.
+  Reentry and overlap counts cover available exit observations reaching the
+  next purchase or next exit respectively, including the target session.
+  Counts describe windows, not independent trials or portfolio profits.
+- Version 1 accepts 1 to 32 distinct integer horizons from 1 to 2520,
+  sorted before evaluation. The upper bound is 200,000 observations including
+  both anchors and offset zero, reserving exit space even for open trades.
+  Default performance and backtest limits also apply. Session lookup is
+  indexed once. Summaries sort eligible values for quantiles. Memory includes
+  the original daily data, performance validation and trade-horizon rows.
 
 ### Current performance evaluation and benchmarks
 
@@ -1149,7 +1207,7 @@ components begin development.
   later vectorbt acceleration.
 - Durable experiment representation beyond the implemented in-memory
   strategy, data, configuration, and experiment fingerprints.
-- Entry/exit analysis and refinement methodology.
+- Causal entry/exit refinement experiments and automated revision policies.
 - User qualification rules and alternative benchmark policies.
 - More realistic liquidity, partial-fill, spread, market-impact, fractional
   share, dividend, tax, and corporate-action behavior.
