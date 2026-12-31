@@ -384,9 +384,9 @@ same-bar result available before `bar_end`. Future strategy execution must
 enforce information and execution timing separately.
 
 The expression representation is independent of LLM providers, strategies,
-backtesting, APIs, and persistence. Future research memory may store canonical
-JSON and fingerprints alongside data provenance, software and operation
-versions, hypotheses, and experiment results, but no persistent feature store
+backtesting, APIs, and persistence. Research memory stores canonical
+strategy documents and fingerprints alongside data provenance, software
+versions, hypotheses, and experiment results. No persistent feature store
 or AI integration is currently implemented.
 
 ### Forward outcomes and exploratory statistics
@@ -483,12 +483,12 @@ result cells. Limits are checked before ranking, grouping, or multi-lag work so
 a large request cannot evade the budget by splitting computation across many
 lags. Forward outcome calculation separately bounds input rows and horizon.
 
-Future persistent research memory may serialize these immutable aggregate
+Future extensions may serialize these exploratory aggregate
 results together with feature fingerprints, outcome definitions and ending
 timestamps, data provenance, software versions, parameters, counts, and an
 explicit exploratory or validated state. The foundational mean-effect
-validation framework described below is now implemented, but persistent
-storage, backtesting connection, and AI integration are not.
+validation framework described below and local run history are implemented.
+Automated research orchestration remains proposed.
 
 ### Foundational hypothesis validation
 
@@ -578,9 +578,9 @@ Multiple-testing correction covers only the declared family. It does not
 repair hidden trials, adaptive feature or threshold selection, optional
 stopping, repeated family creation, validation-driven revisions, or holdout
 reuse. Discovery data cannot produce a confirmatory validation result, but the
-in-memory package cannot enforce that validation or holdout partitions are
-opened only once across processes or research sessions. Durable isolation and
-an experiment ledger require future persistent orchestration. Any result used
+validation functions alone cannot enforce partition access. The local ledger
+records registered attempts and restricts protected releases through its Python
+interface. Independent calls to underlying calculators bypass that policy. Any result used
 to revise a hypothesis turns that partition into development data.
 
 Statistical support is reported separately from economic relevance,
@@ -1005,14 +1005,14 @@ validation framework. It now contains bounded dynamic strategy specifications
 and causal market-condition signal evaluation, plus the authoritative initial
 event-driven backtester with execution and trade ledgers, portfolio accounting,
 and mark-to-market equity curves. It includes daily performance and benchmark comparisons.
-Future work includes optimization, persistent experiments, or live trading.
+The local research ledger persists plans, attempts and reports. Optimization and
+live trading remain future work.
 
 ### Current system boundaries
 
 The CLI and React application are separate execution paths. Portfolio data is
 embedded in source code. The Python research package is also independent and is
-not connected to the TypeScript code. There is no API, database, agent, or
-persistent state.
+not connected to the TypeScript code. The Python package has optional local SQLite storage. There is no API or agent.
 
 The current TypeScript configuration also has a known layout conflict:
 `vite.config.ts` is included by TypeScript but sits outside the configured
@@ -1073,7 +1073,7 @@ framework selection, or deployment topology.
 - Display strategies, metrics, trades, comparisons, assumptions, and
   limitations.
 - Support inspection of entry and exit behavior.
-- Browse experiment history when persistence is introduced.
+- Browse experiment history through a future authorized API.
 
 The frontend should present results rather than authoritatively calculate them.
 
@@ -1136,10 +1136,120 @@ fundamental, and research-data providers remain unresolved.
 
 ### Persistence
 
-Potential future storage includes research objectives, strategy definitions,
-experiment configurations, metrics, audit history, and references to larger
-artifacts. PostgreSQL is a candidate, but early research-engine work may not
-require a database.
+**Current, approved local foundation.** The trusted Python entry point is
+`stratforge_research.research_memory.ResearchMemory(directory)`. Construction
+initializes a new ledger or opens schema version 1. Choose a private local
+directory outside Git. The database is `research.sqlite3`; `artifacts/` holds
+content-addressed snapshots and measured reports. SQLite provides a single
+transactional writer, foreign keys and unique reservations without a server.
+Versioned JSON keeps research documents inspectable. Individual JSON files
+alone would require custom cross-file locking and relational checks. A remote
+service and PostgreSQL are deferred.
+
+#### Immutable records and public operations
+
+- `hypothesis(claim, rationale=..., parents=(), citations=())` accepts text or
+  a validated MeanHypothesis. `strategy(candidate, reason=..., parents=(),
+  citations=())` uses the existing strategy serializer. Both return content
+  IDs. `revision(id)` reads a checked document. The revisions and parents
+  records allow multiple existing parents of the same kind. Append-only
+  publication prevents cycles through the public API. Cite finished attempts
+  when an observation motivates a new revision.
+- `plan(hypothesis, strategy, config, data, stage=..., analysis=...,
+  code_version=...)` freezes the two IDs, daily data, canonical config,
+  partition, nonempty analysis document and caller-supplied code version.
+  Include family, outcome horizon, benchmarks, limits, report versions,
+  stopping rules and boundary policy where applicable. The plans record
+  contains both the engine experiment fingerprint and the SHA-256 of the
+  complete versioned plan. Identical plans return the existing ID. A new
+  retrieval timestamp, code version, revision, analysis or full snapshot
+  changes identity. Equivalent calculations and similar ideas are not merged.
+- `start(plan, provenance=...)` returns a fresh attempt ID. Supply environment,
+  code and lockfile digests, seed and worker details as appropriate. An attempt
+  without an outcome appears as running. `inputs(attempt)` returns the frozen
+  plan and verified DailyMarketData. Reconstruct rules with
+  `strategy_from_dict(memory.revision(plan["strategy"])["definition"])`
+  and settings with `backtest_config_from_dict(plan["config"])`.
+- `complete(attempt, result, outcome=..., statistics=...)` checks the experiment,
+  recomputes the deterministic performance report and stores strategy, cash,
+  passive benchmark, assumptions, warnings about missing sessions and optional
+  ValidationResult. It checks statistical hypothesis and partition identity.
+  A trusted caller must ensure that the statistical sample actually corresponds
+  to the declared observations. The aggregate alone cannot prove that binding.
+  Full ledgers and diagnostics can be regenerated by replay with matching code.
+- Outcomes are appended once per attempt. User classifications are
+  `successful`, `unsuccessful` or `inconclusive`, separate from statistical
+  conclusions. `fail(attempt, reason=..., interrupted=False)` records a failed
+  or interrupted run with no fabricated measurements. Retries use new attempts.
+- `interpret(attempt, author=..., source=..., lesson=..., citations=())` adds
+  a human or AI lesson to a finished attempt. Record model and prompt revision
+  in source when applicable. Interpretations cannot update measured evidence.
+  Corrections are additional notes. Explicit citations of protected attempts
+  are forbidden in public revisions and refinement lessons.
+- `history(stage=..., hypothesis=..., strategy=..., state=..., symbol=...,
+  limit=100)` returns newest attempts first, with plan, claim, rules, provenance,
+  outcome, verified evidence and lessons. Optional filters combine by AND.
+  Limit is 1..1000. Filtering precedes pagination and evidence loading.
+  Only this view is intended for automated refinement. History supports
+  iterative reuse of evidence without training a model.
+
+#### Access history and isolation
+
+The trusted owner calls `protect(start, end, declaration=...)` with inclusive
+exchange-local dates before registering protected plans. One active period
+covers all symbols. The ledger checks the full supplied snapshot and configured
+date span, conservatively including the end date, gaps and warmup. Mixed windows
+are rejected. Supply all relevant inputs including forward endpoints. The
+trusted registration process already holds raw observations. It must be kept
+separate from automated refinement.
+
+Discovery and validation attempts record access reservations. Repeated
+validation is visible and requires external family and trial discipline.
+A protected start requires `human_approval` describing the owner's decision
+on the frozen plan. The release consumes the whole period, even if the worker
+crashes. The single public input read for that attempt is recorded before
+returning prices. Completion verifies the snapshot internally. A competing
+request, changed plan or restarted worker cannot acquire a new release.
+Missing approval and repeated release requests record denials. The trusted
+operator can inspect `access_history()` and `review(attempt)`. Keep both out
+of automated retrieval. The event log describes reservations, releases and
+lifecycle events, not every filesystem read or rejected registration.
+
+`retire_and_replace(start, end, declaration=...)` atomically retires the old
+period and records a replacement disjoint from all registered plans and earlier
+protected dates. The declaration must cover outside exposure. New development
+runs can use retired dates. Prior protected attempts, errors, notes and
+evidence remain excluded from history permanently.
+
+These are application rules. Approval text records a trusted human decision;
+it cannot authenticate its author. The ledger cannot identify uncited copied
+text, external datasets, undisclosed trials or exposure before registration.
+Never hand an agent the ledger object, raw directory, approval methods or
+unrestricted data tools. An isolated environment and controlled interfaces
+are prerequisites for autonomous operation. Excluding holdout results from
+retrieval does not by itself establish causal validity or personal suitability.
+
+#### Local recovery and limits
+
+Schema version uses SQLite user_version. Research documents wrap a version
+and payload in sorted finite UTF-8 JSON. Daily snapshots retain original bar
+timestamps and precision, values, metadata and the engine fingerprint. Each
+artifact is written to a temporary file, flushed, synced and renamed before
+publishing its digest in SQLite. Reads verify SHA-256 and snapshot replay
+checks the engine fingerprint. Corrupt or missing artifacts fail closed.
+Write transactions use BEGIN IMMEDIATE and append-only triggers. A terminated
+writer can leave orphan files. Reopen to inspect running attempts, verify
+files and explicitly record interrupted work. No automatic deletion or
+reopening of a consumed holdout. Back up the closed database and artifacts
+together. Digest checks cannot recover missing originals or protect against
+an operator who rewrites both the database and files.
+
+Version 1 materializes JSON and pandas data in memory and targets local daily
+single-asset experiments. Snapshot registration can serialize other writers.
+Retain only data permitted for local storage. Provenance and analysis settings
+depend on the caller. Use time-zone-aware configurations, finite JSON with
+string keys, and a stable source revision. No automatic migrations, remote
+storage, semantic search, autonomous selection, or LLM calls are included.
 
 ## Approved repository strategy
 
@@ -1205,8 +1315,7 @@ components begin development.
 
 - The equivalence boundary and golden-ledger validation required before any
   later vectorbt acceleration.
-- Durable experiment representation beyond the implemented in-memory
-  strategy, data, configuration, and experiment fingerprints.
+- Future ledger migrations and larger artifact formats.
 - Causal entry/exit refinement experiments and automated revision policies.
 - User qualification rules and alternative benchmark policies.
 - More realistic liquidity, partial-fill, spread, market-impact, fractional
@@ -1226,7 +1335,7 @@ components begin development.
 - API framework.
 - Synchronous requests versus background jobs.
 - Progress, cancellation, and resource controls.
-- Whether and when persistent storage is required.
+- When remote storage or concurrent writers justify a service.
 - Storage format for experiments, time series, and trade records.
 
 ### Agent design
@@ -1256,5 +1365,5 @@ event-driven backtesting are now implemented. The backtester includes explicit
 whole-share sizing, fixed and proportional fees, adverse slippage, conservative
 daily protective exits, accounting, ledgers, data-gap reporting, and
 experiment fingerprints. Daily performance and benchmark comparison are available.
-Strategy optimization, richer fill and corporate-action models, persistence, APIs, and
+Strategy optimization, richer fill and corporate-action models, APIs, and
 AI orchestration remain future work.

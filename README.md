@@ -29,7 +29,7 @@ The current frontend is not connected to a backend or the portfolio analyzer.
 
 The Python research package supports daily historical retrieval, strategy
 backtesting, statistical validation, and deterministic performance comparisons.
-Agentic research and persistent experiment history remain proposed.
+Local SQLite research history is available. Automated orchestration remains proposed.
 
 From the backend directory, use the existing Python environment to run
 `python -m pytest tests/test_performance.py`. After running a backtest:
@@ -51,6 +51,37 @@ from `stratforge_research`. Inspect `report.rows` for individual paths and
 `report.groups` for eligible counts and summaries. Exit-day closes occur after
 the sale. Keep these observations out of trading signals and protect the
 holdout separately. See [trade diagnostics](ARCHITECTURE.md#current-retrospective-trade-diagnostics).
+
+## Local research memory
+
+From `backend/`, use the existing Python environment. Given a validated daily
+dataset `data`, a long-only `strategy` and its backtest `config`, run this
+discovery example with a private directory outside the checkout.
+
+```python
+from pathlib import Path
+from stratforge_research import run_backtest
+from stratforge_research.research_memory import ResearchMemory
+
+memory = ResearchMemory(Path.home() / ".stratforge" / "research")
+claim = memory.hypothesis("Entry predicts a rebound", rationale="Temporary selling pressure")
+rules = memory.strategy(strategy, reason="Initial daily entry and exit rules")
+plan = memory.plan(claim, rules, config, data, stage="discovery",
+                   analysis={"benchmark": "buy_and_hold"}, code_version="example-v1")
+attempt = memory.start(plan, provenance={"source": data.metadata.source})
+_, frozen = memory.inputs(attempt)
+result = run_backtest(strategy, frozen, config)
+memory.complete(attempt, result, outcome="inconclusive")
+memory.interpret(attempt, author="human", source="initial review",
+                 lesson="Check sensitivity to costs before drawing a conclusion.")
+print(memory.history(hypothesis=claim, limit=1)[0]["evidence"]["strategy"]["total_return"])
+```
+
+Use the actual source revision and environment details for real studies.
+Registering the same plan returns its ID. Each explicit start records a new
+attempt. For errors use `memory.fail(attempt, reason="...")`. See
+[ledger and holdout policy](ARCHITECTURE.md#persistence) before handling
+protected samples.
 
 ## Intended capabilities
 
@@ -125,7 +156,7 @@ approach or supporting technologies are selected.
 
 - Connect the React frontend to the quantitative backend.
 - Add research controls, visualizations, comparisons, and result inspection.
-- Introduce persistent experiment history when justified by the workflow.
+- Expose authorized local history through the future application.
 
 ## Development principles
 
